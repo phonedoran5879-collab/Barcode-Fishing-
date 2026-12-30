@@ -1,0 +1,17 @@
+# Render → New → Blueprint 로 이 저장소를 고르면 아래 설정대로 만들어집니다.
+services:
+  - type: web
+    name: barcode-sea
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: MONGODB_URI      # 랭킹을 영구 저장할 MongoDB 주소. 비우면 재시작 때 랭킹이 사라집니다.
+        sync: false
+      - key: KFDA_KEY         # 식품안전나라 인증키(선택). 한국 식품 인식률이 크게 올라갑니다.
+        sync: false
+      - key: ADMIN_KEY        # 랭킹 기록을 지울 때 쓰는 비밀번호. Render가 자동으로 만들어 줍니다.
+        generateValue: true

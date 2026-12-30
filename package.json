@@ -1,0 +1,11 @@
+{
+  "name": "barcode-sea-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "바코드 씨 서버: 게임 내려주기 · 상품 조회 · 랭킹",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node --test" },
+  "engines": { "node": ">=22" },
+  "dependencies": { "mongodb": "^7.9.0" }
+}
