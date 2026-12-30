@@ -1,5 +1,5 @@
 // 바코드 씨 서버. 한 프로그램이 게임(웹)·상품 조회·랭킹을 모두 맡는다.
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
+import http from 'node:http'; import zlib from 'node:zlib'; import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node:crypto'; import { fileURLToPath } from 'node:url';
 import { Store } from './store.js'; import { Products } from './products.js'; import { Ranking } from './rank.js'; import { valid, normalize } from './rare.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url)), PUB = path.resolve(process.env.PUBLIC_DIR || path.join(ROOT, 'public')), SITE = path.join(ROOT, 'site'), PORT = +process.env.PORT || 3000, ADMIN = process.env.ADMIN_KEY || '';
@@ -10,7 +10,7 @@ const labels = new Map(); for (const f of ['labels1.pack', 'labels2.pack']) {
   let b; try { b = fs.readFileSync(path.join(ROOT, f)); } catch { continue; } const n = b.readUInt32LE(0), idx = JSON.parse(b.toString('utf8', 4, 4 + n)); for (const [name, at, len] of idx) labels.set(name, b.subarray(4 + n + at, 4 + n + at + len));
 }
 
-const TYPES = { html: 'text/html; charset=utf-8', js: 'application/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8', wasm: 'application/wasm', data: 'application/octet-stream', symbols: 'application/octet-stream', png: 'image/png', jpg: 'image/jpeg', svg: 'image/svg+xml', ico: 'image/x-icon', woff2: 'font/woff2', apk: 'application/vnd.android.package-archive', webmanifest: 'application/manifest+json', txt: 'text/plain; charset=utf-8' };
+const TYPES = { html: 'text/html; charset=utf-8', js: 'application/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8', wasm: 'application/wasm', data: 'application/octet-stream', symbols: 'application/octet-stream', png: 'image/png', mp3: 'audio/mpeg', jpg: 'image/jpeg', svg: 'image/svg+xml', ico: 'image/x-icon', woff2: 'font/woff2', apk: 'application/vnd.android.package-archive', webmanifest: 'application/manifest+json', txt: 'text/plain; charset=utf-8' };
 const BASIC = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()' };
 const send = (res, status, type, body, head = {}) => { res.writeHead(status, { ...BASIC, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body), ...head }); res.end(res.req.method === 'HEAD' ? undefined : body); };
 const json = (res, status, o, head = {}) => send(res, status, TYPES.json, JSON.stringify(o), { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*', ...head });
@@ -36,12 +36,19 @@ async function api(req, res, url) {
 }
 
 const hasGame = () => fs.existsSync(path.join(PUB, 'index.html'));
+// 게임 파일은 압축해서 보내고, 압축한 것은 기억해 둔다
+const packs = new Map();
+function packed(f, tag, kind) {
+  const k = kind + f + tag; let p = packs.get(k); if (!p) { if (packs.size > 60) packs.clear(); p = fs.promises.readFile(f).then(b => new Promise((ok, no) => { const cb = (e, r) => e ? no(e) : ok([kind, r]); if (kind === 'br') zlib.brotliCompress(b, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } }, cb); else zlib.gzip(b, { level: 8 }, cb); })); p.catch(() => packs.delete(k)); packs.set(k, p); } return p;
+}
 /** 유니티 웹 빌드의 .br/.gz 파일은 압축 종류를 알려 줘야 브라우저가 연다. */
 function file(req, res, base, rel) {
   let f; try { f = path.resolve(base, '.' + path.posix.normalize('/' + decodeURIComponent(rel))); } catch { return false; } if (f !== base && !f.startsWith(base + path.sep) || path.basename(f).startsWith('.')) return false; let st; try { st = fs.statSync(f); } catch { return false; } if (!st.isFile()) return false;
   const h = { ...BASIC }; let n = path.basename(f), enc = n.endsWith('.br') ? 'br' : n.endsWith('.gz') ? 'gzip' : null; if (enc) { n = n.slice(0, -3); h['Content-Encoding'] = enc; } const ext = n.split('.').pop().toLowerCase(); h['Content-Type'] = TYPES[ext] || 'application/octet-stream'; if (ext === 'apk') h['Content-Disposition'] = 'attachment; filename="BarcodeSea.apk"';
   const tag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`; h.ETag = tag; h['Cache-Control'] = /^[0-9a-f]{32}\./.test(n) ? 'public, max-age=31536000, immutable' : ext === 'woff2' || ext === 'png' ? 'public, max-age=86400' : 'no-cache';
-  if (req.headers['if-none-match'] === tag) { res.writeHead(304, h); res.end(); return true; } h['Content-Length'] = st.size; res.writeHead(200, h); if (req.method === 'HEAD') res.end(); else fs.createReadStream(f).on('error', () => res.destroy()).pipe(res); return true;
+  const small = !enc && ['js', 'wasm', 'html', 'css', 'json', 'svg'].includes(ext) && /\bgzip\b|\bbr\b/.exec(String(req.headers['accept-encoding'] || '')); if (small) h.Vary = 'Accept-Encoding';
+  if (req.headers['if-none-match'] === tag) { res.writeHead(304, h); res.end(); return true; } if (small) { packed(f, tag, /\bbr\b/.test(req.headers['accept-encoding']) ? 'br' : 'gzip').then(([k, b]) => { h['Content-Encoding'] = k; h['Content-Length'] = b.length; res.writeHead(200, h); res.end(req.method === 'HEAD' ? undefined : b); }).catch(() => res.destroy()); return true; }
+  h['Content-Length'] = st.size; res.writeHead(200, h); if (req.method === 'HEAD') res.end(); else fs.createReadStream(f).on('error', () => res.destroy()).pipe(res); return true;
 }
 
 const server = http.createServer(async (req, res) => {
