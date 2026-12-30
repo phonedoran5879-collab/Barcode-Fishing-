@@ -11,6 +11,8 @@ services:
     envVars:
       - key: MONGODB_URI      # 랭킹을 영구 저장할 MongoDB 주소. 비우면 재시작 때 랭킹이 사라집니다.
         sync: false
+      - key: GOOGLE_CLIENT_ID # 구글 로그인용 클라이언트 ID(선택). 비우면 로그인 없이 동작합니다.
+        sync: false
       - key: KFDA_KEY         # 식품안전나라 인증키(선택). 한국 식품 인식률이 크게 올라갑니다.
         sync: false
       - key: ADMIN_KEY        # 랭킹 기록을 지울 때 쓰는 비밀번호. Render가 자동으로 만들어 줍니다.
